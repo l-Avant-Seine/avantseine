@@ -4,10 +4,12 @@
  * Description: Privacy friendly, GDPR compliant and self-hosted. Matomo is the #1 Google Analytics alternative that gives you control of your data. Free and secure.
  * Author: Matomo
  * Author URI: https://matomo.org
- * Version: 5.12.1
+ * Version: 5.13.1
+ * Requires at least: 4.8
+ * Requires PHP: 7.2.5
  * Domain Path: /languages
  * WC requires at least: 2.4.0
- * WC tested up to: 10.9.4
+ * WC tested up to: 11.1.0
  *
  * Matomo - free/libre analytics platform
  *

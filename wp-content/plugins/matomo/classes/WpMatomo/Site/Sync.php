@@ -18,9 +18,11 @@ use Piwik\Plugins\SitesManager;
 use Piwik\Plugins\SitesManager\Model;
 use WP_Site;
 use WpMatomo\Bootstrap;
+use WpMatomo\Db\Settings as DbSettings;
 use WpMatomo\Feature;
 use WpMatomo\Installer;
 use WpMatomo\Logger;
+use WpMatomo\Request;
 use WpMatomo\Settings;
 use WpMatomo\Site;
 use WpMatomo\Site\Sync\SyncConfig;
@@ -35,6 +37,9 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 class Sync extends Feature {
 	const MAX_LENGTH_SITE_NAME = 90;
+
+	const RETURN_TO_SERVICE_ACTIONS  = [ 'make_undelete_blog', 'unarchive_blog', 'make_ham_blog' ];
+	const RETURN_TO_SERVICE_PRIORITY = 10;
 
 	/**
 	 * @var Logger
@@ -57,8 +62,11 @@ class Sync extends Feature {
 		$this->config_sync = new SyncConfig( $settings );
 	}
 
-	public function is_active() {
-		return is_admin();
+	/**
+	 * @return bool
+	 */
+	private function is_sync_allowed_for_request() {
+		return ! Request::is_frontend();
 	}
 
 	public function register_hooks() {
@@ -68,9 +76,88 @@ class Sync extends Feature {
 		add_action( 'update_option_timezone_string', [ $this, 'sync_current_site_ignore_error' ] );
 		add_action( 'matomo_setting_change_track_ecommerce', [ $this, 'sync_current_site_ignore_error' ] );
 		add_action( 'matomo_setting_change_site_currency', [ $this, 'sync_current_site_ignore_error' ] );
+		add_filter( 'wpmu_drop_tables', [ $this, 'on_drop_blog_tables' ], 10, 2 );
+		add_action( 'wp_delete_site', [ $this, 'on_delete_site' ], 10, 1 );
+
+		foreach ( self::RETURN_TO_SERVICE_ACTIONS as $blog_action ) {
+			add_action( $blog_action, [ $this, 'on_blog_returned_to_service' ], self::RETURN_TO_SERVICE_PRIORITY, 1 );
+		}
+	}
+
+	/**
+	 * Tests only
+	 *
+	 * @internal
+	 */
+	public function remove_hooks() {
+		remove_action( 'update_option_blogname', [ $this, 'sync_current_site_ignore_error' ] );
+		remove_action( 'update_option_home', [ $this, 'sync_current_site_ignore_error' ] );
+		remove_action( 'update_option_siteurl', [ $this, 'sync_current_site_ignore_error' ] );
+		remove_action( 'update_option_timezone_string', [ $this, 'sync_current_site_ignore_error' ] );
+		remove_action( 'matomo_setting_change_track_ecommerce', [ $this, 'sync_current_site_ignore_error' ] );
+		remove_action( 'matomo_setting_change_site_currency', [ $this, 'sync_current_site_ignore_error' ] );
+		remove_filter( 'wpmu_drop_tables', [ $this, 'on_drop_blog_tables' ], 10 );
+		remove_action( 'wp_delete_site', [ $this, 'on_delete_site' ], 10 );
+
+		foreach ( self::RETURN_TO_SERVICE_ACTIONS as $blog_action ) {
+			remove_action( $blog_action, [ $this, 'on_blog_returned_to_service' ], self::RETURN_TO_SERVICE_PRIORITY );
+		}
+	}
+
+	/**
+	 * @param int $blog_id
+	 */
+	public function on_blog_returned_to_service( $blog_id ) {
+		if ( ! $this->is_sync_allowed_for_request() ) {
+			return;
+		}
+
+		// only one of the three flags was cleared, and the blog stays out of service while any
+		// of the others is still set
+		if ( Site::is_blog_out_of_service( $blog_id ) ) {
+			return;
+		}
+
+		switch_to_blog( $blog_id );
+
+		$this->sync_current_site_ignore_error();
+
+		restore_current_blog();
+	}
+
+	/**
+	 * @param string[] $tables
+	 * @param int      $blog_id
+	 *
+	 * @return string[]
+	 */
+	public function on_drop_blog_tables( $tables, $blog_id ) {
+		$matomo_tables = ( new DbSettings() )->get_installed_matomo_tables();
+
+		$this->logger->log( sprintf( 'Matomo will drop %s tables of deleted blog %s', count( $matomo_tables ), $blog_id ) );
+
+		return array_merge( (array) $tables, $matomo_tables );
+	}
+
+	/**
+	 * remove the matomo site mapping when a site is deleted
+	 *
+	 * @param WP_Site $old_site
+	 */
+	public function on_delete_site( $old_site ) {
+		Site::map_matomo_site_id( $old_site->id, null );
 	}
 
 	public function sync_current_site_ignore_error() {
+		if ( ! $this->is_sync_allowed_for_request() ) {
+			return;
+		}
+
+		if ( ! function_exists( 'is_plugin_active' ) ) {
+			// these hooks are not admin only, so this may run somewhere wp-admin/includes is not loaded
+			require_once ABSPATH . 'wp-admin/includes/plugin.php';
+		}
+
 		if ( ! is_plugin_active( 'matomo/matomo.php' ) ) {
 			// @see https://github.com/matomo-org/matomo-for-wordpress/issues/577
 			return;
@@ -89,13 +176,18 @@ class Sync extends Feature {
 		Bootstrap::do_bootstrap();
 
 		if ( is_multisite() && function_exists( 'get_sites' ) ) {
-			foreach ( get_sites() as $site ) {
-				if ( 1 === (int) $site->deleted ) {
+			// number => 0 means no limit. WP_Site_Query defaults to 100, which would silently leave
+			// every blog after that without a Matomo site
+			foreach ( get_sites( [ 'number' => 0 ] ) as $site ) {
+				if ( Site::is_blog_out_of_service( $site ) ) {
 					continue;
 				}
 
 				/** @var WP_Site $site */
 				switch_to_blog( $site->blog_id );
+
+				$success = false;
+
 				try {
 					$installer = new Installer( $this->settings );
 					if ( ! $installer->looks_like_it_is_installed() ) {
@@ -112,6 +204,7 @@ class Sync extends Feature {
 						if ( $installer->can_be_installed() ) {
 							$installer->install();
 						} else {
+							$this->logger->log( sprintf( 'Matomo cannot be installed for blog: %s, skipping it.', $site->blog_id ) );
 							continue;
 						}
 					}
@@ -121,10 +214,11 @@ class Sync extends Feature {
 					$success = false;
 					// we don't want to rethrow exception otherwise some other blogs might never sync
 					$this->logger->log( 'Matomo error syncing site: ' . $e->getMessage() );
-				}
+				} finally {
+					restore_current_blog();
 
-				$succeed_all = $succeed_all && $success;
-				restore_current_blog();
+					$succeed_all = $succeed_all && $success;
+				}
 			}
 		} else {
 			$success     = $this->sync_current_site();
@@ -209,10 +303,10 @@ class Sync extends Feature {
 					];
 					$sites_manager_model->updateSite( $params, $idsite );
 
-					do_action( 'matomo_site_synced', $idsite, $blog_id );
+					// the site details the tracking code was built from changed so invalidate
+					$this->invalidate_current_blogs_tracking_code();
 
-					// no actual setting changed but we make sure the tracking code will be updated after an update
-					$this->settings->apply_tracking_related_changes( [] );
+					do_action( 'matomo_site_synced', $idsite, $blog_id );
 				}
 
 				$this->config_sync->sync_config_for_current_site();
@@ -262,9 +356,25 @@ class Sync extends Feature {
 
 		$this->config_sync->sync_config_for_current_site();
 
+		// invalidate the tracking code in case this site existed before but was just out of service
+		$this->invalidate_current_blogs_tracking_code();
+
 		do_action( 'matomo_site_synced', $idsite, $blog_id );
 
 		return true;
+	}
+
+	private function invalidate_current_blogs_tracking_code() {
+		// only invalidate if the tracking mode autogenerates the tracking code, and if
+		// the tracking code has been generated once. otherwise there is no reason to invalidate.
+		if ( ! $this->settings->is_tracking_code_autogenerated()
+			|| ! $this->settings->get_option( Settings::OPTION_LAST_TRACKING_CODE_UPDATE )
+		) {
+			return;
+		}
+
+		$this->settings->set_option( Settings::OPTION_LAST_TRACKING_CODE_UPDATE, 0 );
+		$this->settings->save();
 	}
 
 	private function set_enable_sites_admin( $enabled ) {
