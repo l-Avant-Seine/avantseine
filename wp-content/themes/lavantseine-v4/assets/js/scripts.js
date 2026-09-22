@@ -57,23 +57,26 @@ console.log('STEP SWIPER')
               autoplay: true,
               muted: true,
               loop: { active: true },
+              storage: { enabled: false },
               youtube: { noCookie: true, rel: 0, showinfo: 0, iv_load_policy: 3, modestbranding: 1 }
             })
+            player.muted = true;
 
             const sound_trigger = p.previousElementSibling;
             sound_trigger.addEventListener('click', () => {
 
               if( sound_trigger.classList.contains('on') ) {
                 console.log('off')
-                player.volume = 0;
+                player.muted = true;
                 sound_trigger.classList.remove('on')
               }
               else {
                 console.log('off')
+                player.muted = false;
                 player.volume = 1;
                 sound_trigger.classList.add('on')
               }
-              
+
             })
 
             
@@ -527,19 +530,22 @@ console.log('STEP ACCORDEON')
         autoplay: true,
         muted: true,
         loop: { active: true },
+        storage: { enabled: false },
         youtube: { noCookie: true, rel: 0, showinfo: 0, iv_load_policy: 3, modestbranding: 1 }
       })
+      player.muted = true;
 
       const sound_trigger = document.querySelector('#trigger_sound');
       sound_trigger.addEventListener('click', () => {
 
         if( sound_trigger.classList.contains('on') ) {
           console.log('off')
-          player.volume = 0;
+          player.muted = true;
           sound_trigger.classList.remove('on')
         }
         else {
           console.log('off')
+          player.muted = false;
           player.volume = 1;
           sound_trigger.classList.add('on')
         }
