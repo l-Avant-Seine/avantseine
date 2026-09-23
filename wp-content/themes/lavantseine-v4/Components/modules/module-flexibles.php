@@ -115,11 +115,11 @@
                     'relations' => get_sub_field('mod_relations'),
                     'by_tags' => get_sub_field('mod_tags_relationnels'),
                     'label' => get_sub_field('mod_label'),
-                    'link' => get_sub_field('mod_links'),
+                    'link' => get_sub_field('mod_link'),
                 );
 
-                get_template_part( 
-                    'Components/modules/module', 
+                get_template_part(
+                    'Components/modules/module',
                     'spectacles',
                     $data
                 );

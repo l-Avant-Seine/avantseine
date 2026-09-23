@@ -2,7 +2,7 @@
     $posts = $args['relations'];
     $title = $args['title'];
     $label = $args['label'];
-    $link = $args['link'];
+    $link = $args['link'] ?: '/programmation';
     $by_tags = $args['by_tags'];
 
     wp_enqueue_script('swiper');
