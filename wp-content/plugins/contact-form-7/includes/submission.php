@@ -534,20 +534,19 @@ class WPCF7_Submission {
 	 * Retrieves the request URL of this submission.
 	 */
 	private function get_request_url() {
-		$home_url = untrailingslashit( home_url() );
+		$request_url = path_join(
+			preg_replace( '%(?<!:|/)/.*$%', '', home_url() ),
+			ltrim( wpcf7_get_request_uri(), '/' )
+		);
 
 		if ( self::is_restful() ) {
-			$referer = wpcf7_superglobal_server( 'HTTP_REFERER' );
-
-			if ( $referer and str_starts_with( $referer, $home_url ) ) {
-				return sanitize_url( $referer );
-			}
+			return wp_validate_redirect(
+				wpcf7_superglobal_server( 'HTTP_REFERER' ),
+				$request_url
+			);
 		}
 
-		$url = preg_replace( '%(?<!:|/)/.*$%', '', $home_url )
-			. wpcf7_get_request_uri();
-
-		return $url;
+		return $request_url;
 	}
 
 
@@ -840,24 +839,32 @@ class WPCF7_Submission {
 				continue;
 			}
 
-			$new_files = wpcf7_unship_uploaded_file( $_FILES[$tag->name], array(
-				'tag' => $tag,
-				'name' => $tag->name,
-				'required' => $tag->is_required(),
-				'filetypes' => $tag->get_option( 'filetypes' ),
-				'limit' => $tag->get_limit_option(),
-			) );
+			$uploaded_files = array();
 
-			if ( is_wp_error( $new_files ) ) {
-				$result->invalidate( $tag, $new_files );
-			} else {
-				$this->add_uploaded_file( $tag->name, $new_files );
+			$all_unshipped = wpcf7_unship_uploaded_file(
+				$_FILES[$tag->name],
+				array(
+					'tag' => $tag,
+					'name' => $tag->name,
+					'required' => $tag->is_required(),
+					'filetypes' => $tag->get_option( 'filetypes' ),
+					'limit' => $tag->get_limit_option(),
+				),
+				$uploaded_files
+			);
+
+			if ( $uploaded_files ) {
+				$this->add_uploaded_file( $tag->name, $uploaded_files );
+			}
+
+			if ( is_wp_error( $all_unshipped ) ) {
+				$result->invalidate( $tag, $all_unshipped );
 			}
 
 			$result = apply_filters( "wpcf7_validate_{$tag->type}", $result,
 				$tag,
 				array(
-					'uploaded_files' => $new_files,
+					'uploaded_files' => $uploaded_files,
 				)
 			);
 		}
